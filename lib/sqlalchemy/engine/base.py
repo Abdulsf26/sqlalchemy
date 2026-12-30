@@ -559,8 +559,8 @@ class Connection(ConnectionEventsTarget, inspection.Inspectable["Inspector"]):
         """  # noqa
         if self._has_events or self.engine._has_events:
             self.dispatch.set_connection_execution_options(self, opt)
-        self._execution_options = self._execution_options.union(opt)
         self.dialect.set_connection_execution_options(self, opt)
+        self._execution_options = self._execution_options.union(opt)
         return self
 
     def get_execution_options(self) -> _ExecuteOptions:

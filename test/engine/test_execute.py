@@ -2641,6 +2641,21 @@ class EngineEventsTest(fixtures.TestBase):
             [call(c2, {"c1": "opt_c1"}), call(c4, {"c3": "opt_c3"})],
         )
 
+    def test_connection_execution_options_rejected_do_not_update(self):
+        engine = engines.testing_engine()
+
+        with engine.connect() as conn:
+            with mock.patch.object(
+                engine.dialect,
+                "set_connection_execution_options",
+                side_effect=tsa.exc.ArgumentError("boom"),
+            ):
+                assert_raises(
+                    tsa.exc.ArgumentError, conn.execution_options, foo="bar"
+                )
+
+            eq_(conn.get_execution_options(), {})
+
     def test_execution_options_modify_inplace(self):
         engine = engines.testing_engine()
 
