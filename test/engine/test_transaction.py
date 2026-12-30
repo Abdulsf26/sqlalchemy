@@ -1593,6 +1593,77 @@ class ConnectionCharacteristicTest(fixtures.TestBase):
         eq_(engine.dialect.get_foo(c1.connection), "original_value")
 
     @testing.fails("no error is raised yet here.")
+    def test_partial_failure_resets_applied_characteristics(self):
+        class FooCharacteristic(characteristics.ConnectionCharacteristic):
+            transactional = True
+
+            def reset_characteristic(self, dialect, dbapi_conn):
+                dialect.reset_foo(dbapi_conn)
+
+            def set_characteristic(self, dialect, dbapi_conn, value):
+                dialect.set_foo(dbapi_conn, value)
+
+            def get_characteristic(self, dialect, dbapi_conn):
+                return dialect.get_foo(dbapi_conn)
+
+        class BarCharacteristic(characteristics.ConnectionCharacteristic):
+            transactional = True
+
+            def reset_characteristic(self, dialect, dbapi_conn):
+                dialect.reset_bar(dbapi_conn)
+
+            def set_characteristic(self, dialect, dbapi_conn, value):
+                dialect.set_bar(dbapi_conn, value)
+
+            def get_characteristic(self, dialect, dbapi_conn):
+                return dialect.get_bar(dbapi_conn)
+
+        class FooBarDialect(default.DefaultDialect):
+            connection_characteristics = util.immutabledict(
+                {"foo": FooCharacteristic(), "bar": BarCharacteristic()}
+            )
+
+            def reset_foo(self, dbapi_conn):
+                dbapi_conn.foo = "original_foo"
+
+            def set_foo(self, dbapi_conn, value):
+                dbapi_conn.foo = value
+
+            def get_foo(self, dbapi_conn):
+                return dbapi_conn.foo
+
+            def reset_bar(self, dbapi_conn):
+                dbapi_conn.bar = "original_bar"
+
+            def set_bar(self, dbapi_conn, value):
+                if value == "boom":
+                    raise RuntimeError("bar failed")
+                dbapi_conn.bar = value
+
+            def get_bar(self, dbapi_conn):
+                return dbapi_conn.bar
+
+        connection = mock.Mock()
+
+        def creator():
+            connection.foo = "original_foo"
+            connection.bar = "original_bar"
+            return connection
+
+        pool = _pool.SingletonThreadPool(creator=creator)
+        u = url.make_url("foo://")
+        engine = base.Engine(pool, FooBarDialect(), u)
+
+        with engine.connect() as conn:
+            assert_raises(
+                RuntimeError,
+                conn.execution_options,
+                foo="new_foo",
+                bar="boom",
+            )
+            eq_(connection.foo, "original_foo")
+            eq_(connection.bar, "original_bar")
+
     def test_per_statement_bzzt(self, characteristic_fixture):
         engine, connection = characteristic_fixture
 

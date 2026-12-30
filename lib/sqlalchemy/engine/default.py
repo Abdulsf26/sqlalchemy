@@ -925,10 +925,22 @@ class DefaultDialect(Dialect):
                 )
 
         dbapi_connection = connection.connection.dbapi_connection
-        for _, characteristic, value in characteristic_values:
-            characteristic.set_connection_characteristic(
-                self, connection, dbapi_connection, value
-            )
+        applied_characteristics: dict[str, Any] = {}
+        try:
+            for name, characteristic, value in characteristic_values:
+                characteristic.set_connection_characteristic(
+                    self, connection, dbapi_connection, value
+                )
+                applied_characteristics[name] = value
+        except BaseException as err:
+            if applied_characteristics:
+                try:
+                    self._reset_characteristics(
+                        applied_characteristics, dbapi_connection
+                    )
+                except BaseException:
+                    connection.invalidate(err)
+            raise
         connection.connection._connection_record.finalize_callback.append(
             functools.partial(self._reset_characteristics, characteristics)
         )
