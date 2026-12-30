@@ -1572,6 +1572,59 @@ class ConnectionCharacteristicTest(fixtures.TestBase):
 
         eq_(connection.foo, "original_value")
 
+    def test_queuepool_slot_returned_when_reset_characteristic_raises(self):
+        class FooCharacteristic(characteristics.ConnectionCharacteristic):
+            transactional = True
+
+            def reset_characteristic(self, dialect, dbapi_conn):
+                dialect.reset_foo(dbapi_conn)
+
+            def set_characteristic(self, dialect, dbapi_conn, value):
+                dialect.set_foo(dbapi_conn, value)
+
+            def get_characteristic(self, dialect, dbapi_conn):
+                return dialect.get_foo(dbapi_conn)
+
+        class FooDialect(default.DefaultDialect):
+            connection_characteristics = util.immutabledict(
+                {"foo": FooCharacteristic()}
+            )
+
+            def reset_foo(self, dbapi_conn):
+                raise RuntimeError("reset failed")
+
+            def set_foo(self, dbapi_conn, value):
+                dbapi_conn.foo = value
+
+            def get_foo(self, dbapi_conn):
+                return dbapi_conn.foo
+
+        created = []
+
+        def creator():
+            conn = mock.Mock()
+            conn.foo = "original_value"
+            created.append(conn)
+            return conn
+
+        pool = QueuePool(
+            creator=creator, pool_size=1, max_overflow=0, timeout=0.1
+        )
+        u = url.make_url("foo://")
+        engine = base.Engine(pool, FooDialect(), u)
+
+        conn = engine.connect()
+        conn = conn.execution_options(foo="new_value")
+        # the failed reset must not propagate out of close() and must
+        # not permanently consume the pool slot
+        conn.close()
+
+        eq_(engine.pool.checkedout(), 0)
+        # the next checkout gets a fresh DBAPI connection, not the
+        # one that could not be reset
+        with engine.connect():
+            eq_(len(created), 2)
+
     def test_exception_in_transaction(self, characteristic_fixture):
         # this was a warning in 1.x.  it appears we did not test the
         # 2.0 error case in 1.4

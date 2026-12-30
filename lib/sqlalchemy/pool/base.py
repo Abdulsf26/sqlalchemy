@@ -790,7 +790,44 @@ class _ConnectionRecord(ConnectionPoolEntry):
         while self.finalize_callback:
             finalizer = self.finalize_callback.pop()
             if connection is not None:
-                finalizer(connection)
+                try:
+                    finalizer(connection)
+                except BaseException as err:
+                    # a reset that fails leaves the DBAPI connection in
+                    # an unknown state.  discard it rather than letting
+                    # the record leak out of the pool, so that the slot is
+                    # returned and the next checkout reopens a fresh
+                    # connection (see #13903).
+                    pool.logger.error(
+                        "Exception during reset of connection %r",
+                        connection,
+                        exc_info=True,
+                    )
+                    try:
+                        self.invalidate(e=err)
+                    except BaseException:
+                        pool.logger.error(
+                            "Exception during invalidate of "
+                            "connection %r",
+                            connection,
+                            exc_info=True,
+                        )
+                        try:
+                            self.__close(terminate=True)
+                        except BaseException:
+                            pool.logger.error(
+                                "Exception during close of "
+                                "connection %r",
+                                connection,
+                                exc_info=True,
+                            )
+                    finally:
+                        # do not run any remaining finalizers against a
+                        # discarded DBAPI connection
+                        connection = None
+        # note if the connection had to be discarded above, the checkin
+        # event fires with ``None`` as the DBAPI connection, consistent
+        # with other paths where checkin fires without one
         if pool.dispatch.checkin:
             pool.dispatch.checkin(connection, self)
 
